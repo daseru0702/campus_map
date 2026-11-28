@@ -7,9 +7,14 @@ const geomLength = (g) => g.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - g[i -
 
 // 피해 갈 구역(대운동장 등)의 길은 경로를 고를 때만 이만큼 오래 걸리는 것으로 친다 (표시 시간은 실제 그대로)
 const AVOID_PENALTY = 5;
-// 오르막은 시간보다 더 힘들게 느껴진다: 경로를 고를 때만 1m 오를 때마다 이만큼(초) 더 걸리는 것으로 친다.
-// 시간이 비슷하면 덜 오르는 길을 고른다 (예: 정문 → ACE교육관은 체육대학 위 급경사 대신 대운동장 서쪽 도로)
-export const CLIMB_PENALTY = { walk: 3, bike: 3 };
+// 경로 선호: 경로를 고를 때만 쓰는 가중치 (표시 시간은 실제 그대로)
+//  - fast(빠른 길): 걸리는 시간이 가장 짧은 길. 오르막은 1m당 climb 초를 더해, 시간이 거의 같으면 덜 오르는 길
+//  - easy(편한 길): 오르막·계단·좁은 보행로를 크게 피한다. 조금 돌아가더라도 넓은 길로 완만하게
+//    climb: 1m 오를 때마다 더하는 초, steps: 계단 시간 배수, footway: 보행로(차도 아님) 시간 배수
+export const PREFS = {
+  fast: { climb: 1, steps: 1, footway: 1 },
+  easy: { climb: 15, steps: 4, footway: 1 },
+};
 const MAX_GRADE = 0.3; // 높이 자료 오차로 튀는 경사를 이 안으로 제한 (계단 제외)
 
 // 간선을 높이 단면(z, 같은 간격)을 따라 한 방향으로 지날 때의 { walk, bike 소요시간(초), climb 오르는 높이(m) }
@@ -76,7 +81,8 @@ class Heap {
 
 // 다익스트라. from/to 는 노드 하나 또는 여러 개(건물 출입 지점들) — 그중 가장 빠른 조합을 고른다.
 // 반환: { path: [nodeId], edges: [edge], length(m), time(s), climb(m) } 또는 null
-export function shortestPath(from, to, mode) {
+export function shortestPath(from, to, mode, pref = 'fast') {
+  const w = PREFS[pref] ?? PREFS.fast;
   const sources = [].concat(from);
   const targets = new Set([].concat(to));
   const same = sources.find((n) => targets.has(n));
@@ -100,7 +106,8 @@ export function shortestPath(from, to, mode) {
     }
     for (const { to: v, edge, dir } of adj[u] ?? []) {
       const c = edge.cost[dir];
-      const nt = t + c[mode] * (edge.avoid ? AVOID_PENALTY : 1) + c.climb * CLIMB_PENALTY[mode];
+      const kindW = edge.kind === 'steps' ? w.steps : edge.kind === 'footway' ? w.footway : 1;
+      const nt = t + c[mode] * (edge.avoid ? AVOID_PENALTY : 1) * kindW + c.climb * w.climb;
       if (nt < (best[v] ?? Infinity)) {
         best[v] = nt;
         prev[v] = { u, edge, dir };

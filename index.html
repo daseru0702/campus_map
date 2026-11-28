@@ -68,6 +68,10 @@
           </div>
           <button id="swapBtn" class="swap" aria-label="출발지와 도착지 바꾸기" title="출발/도착 바꾸기">⇅</button>
         </div>
+        <div id="prefSeg" class="seg" role="group" aria-label="경로 선택" hidden>
+          <button type="button" data-pref="fast" aria-pressed="true">빠른 길 <small></small></button>
+          <button type="button" data-pref="easy" aria-pressed="false">편한 길 <small></small></button>
+        </div>
         <div id="routeInfo" class="route-info muted">도착지를 선택하면 경로를 안내합니다.</div>
         <div class="actions">
           <button id="goBtn" class="btn primary" disabled>안내 시작</button>
@@ -82,7 +86,7 @@
       <div class="card">
         <div class="tabs">
           <button class="tab active" data-tab="stations">대여소</button>
-          <button class="tab" data-tab="bus">버스</button>
+          <button class="tab" data-tab="bus" hidden>버스</button>
           <button class="tab" data-tab="shuttle">셔틀</button>
           <button class="tab" data-tab="sim" hidden>시뮬레이션</button>
         </div>

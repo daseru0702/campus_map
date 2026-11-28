@@ -7,8 +7,8 @@
 export const STOPS = [
   { id: 'humanities', name: '인문대 앞', min: 0, lat: 37.212911, lon: 126.978133 },
   { id: 'crossroad', name: '학생회관 사거리', min: 1, lat: 37.210021, lon: 126.977114 },
-  // ICT 융합대학: 시간표에는 있지만 조사 때 정차하지 않음 (재확인 중). 정차하면 min·위치를 실제 값으로 바꾸고 주석을 푼다
-  // { id: 'ict', name: 'ICT 융합대학', min: 2, lat: 37.2101, lon: 126.9750 },
+  // ICT 융합대학: 타는 위치는 팀원 확인(2026-11-28, 주차장4 입구 서쪽 도로). min 은 시간표 기준이라 실측하면 고친다
+  { id: 'ict', name: 'ICT 융합대학', min: 2, lat: 37.209470, lon: 126.975555 },
   { id: 'music', name: '음악대학', min: 2, lat: 37.209876, lon: 126.972863 },
   { id: 'eng1', name: '제1공학관', min: 4, lat: 37.209027, lon: 126.979121 },
   { id: 'backgate', name: '후문 (제4공학관)', min: 5, lat: 37.206872, lon: 126.979869 },

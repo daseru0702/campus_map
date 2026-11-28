@@ -137,6 +137,12 @@ select, .btn, .chip {
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .route-info { margin-top: 10px; line-height: 1.5; }
+/* 빠른 길 / 편한 길 */
+.seg { display: flex; gap: 4px; margin-top: 10px; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); }
+.seg button { flex: 1; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); background: none; border: 0; border-radius: 7px; padding: 6px 8px; cursor: pointer; }
+.seg button small { font-weight: 500; margin-left: 2px; }
+.seg button.active { background: var(--surface); color: var(--primary-text); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+.seg button:disabled { cursor: default; }
 .route-total { font-size: 20px; font-weight: 700; }
 .leg { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; }
 .leg-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; transform: translateY(1px); }
@@ -247,11 +253,17 @@ select, .btn, .chip {
 .shuttle-line { stroke: var(--brand-yellow); stroke-width: 5; stroke-dasharray: 2 9; stroke-linecap: round; fill: none; }
 .shuttle-times { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 8px; }
 .shuttle-times .past { color: var(--muted); text-decoration: line-through; }
-.r-casing { stroke: #fff; stroke-width: 10; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.r-casing { stroke: #a63c06; stroke-width: 10; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+/* 테두리는 선 색보다 진하게: 흰 진행 방향 꺾쇠가 선이 끊긴 것처럼 보이지 않도록 */
+.r-casing.bike { stroke: #13285e; }
 .r-bike { stroke: var(--bike); stroke-width: 6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.r-walk { stroke: var(--walk); stroke-width: 6; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.r-walk { stroke: var(--walk); stroke-width: 6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .r-footway { stroke: #8a6d3b; stroke-width: 3; stroke-dasharray: 4 5; fill: none; }
 .r-steps { stroke: #d6336c; stroke-width: 4; stroke-dasharray: 2 4; fill: none; }
+/* 진행 방향 꺾쇠: 경로선 위에 작게 */
+.r-arrow-wrap { pointer-events: none; }
+.r-arrow { width: 14px; height: 14px; display: block; overflow: visible; filter: drop-shadow(0 0 1px rgba(0,0,0,.55)); }
+.r-arrow path { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .dest-pin { stroke: #fff; stroke-width: 3; fill: var(--walk); fill-opacity: 1; }
 .me { fill: var(--walk); fill-opacity: 1; stroke: #fff; stroke-width: 3; }
 .me.riding { fill: #fff; stroke: var(--bike); stroke-width: 5; }

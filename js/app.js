@@ -17,7 +17,13 @@ const setHTML = (el, html) => {
   if (el._html !== html) el.innerHTML = el._html = html;
 };
 const params = new URLSearchParams(location.search);
+function loadPref() {
+  try { return localStorage.getItem('routePref') === 'easy' ? 'easy' : 'fast'; } catch { return 'fast'; }
+}
 const DEBUG = params.has('debug');
+// 시내버스 탭은 베타 사이트(GitHub Pages)와 로컬 개발에서만 보인다. 공개 사이트에서는 숨김
+//  (통학 전체 경로 = 지하철·모든 버스까지 다루는 확장을 베타에서 시험 중. 공개 사이트에서 보려면 ?bus)
+const CITY_BUS = location.hostname.endsWith('github.io') || ['localhost', '127.0.0.1'].includes(location.hostname) || params.has('bus');
 
 // ---------------- 상태 ----------------
 const gate = BUILDINGS.find((b) => b.name === '정문');
@@ -29,6 +35,7 @@ const state = {
   start: null,      // { node, name } — null 이면 내 위치에서 출발
   dest: null,       // { node, name }
   plan: null,
+  pref: loadPref(), // 'fast' 빠른 길 | 'easy' 편한 길 (오르막·계단 덜)
   nav: null,        // 안내 진행 상태
   rental: null,     // { bikeId, elapsed(초), warned }
   picking: false,   // 지도에서 출발지 고르는 중
@@ -141,12 +148,38 @@ function setDest(place, fit = false) {
 }
 
 // ---------------- 경로 ----------------
+const planFrom = (node, pref = state.pref) =>
+  (state.rental ? planRide(node, nodesOf(state.dest), pref) : planWalk(node, nodesOf(state.dest), pref));
+const sameRoute = (a, b) => a && b && a.legs.map((l) => l.path.join()).join('|') === b.legs.map((l) => l.path.join()).join('|');
+
+// 빠른 길 / 편한 길
+const prefBox = $('#prefSeg');
+prefBox.addEventListener('click', (e) => {
+  const pref = e.target.closest('[data-pref]')?.dataset.pref;
+  if (!pref || pref === state.pref || state.nav) return;
+  state.pref = pref;
+  try { localStorage.setItem('routePref', pref); } catch {}
+  replan();
+});
+function renderPref(other) {
+  prefBox.hidden = !state.plan?.legs.length;
+  if (prefBox.hidden) return;
+  const times = { [state.pref]: state.plan.time, [state.pref === 'fast' ? 'easy' : 'fast']: other?.time };
+  for (const b of prefBox.querySelectorAll('[data-pref]')) {
+    const on = b.dataset.pref === state.pref;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on);
+    b.disabled = !!state.nav;
+    b.querySelector('small').textContent = times[b.dataset.pref] != null ? fmtTime(times[b.dataset.pref]) : '';
+  }
+}
+
 function replan(fit = false) {
   if (state.nav) return renderRouteInfo();
   if (!state.dest) {
     state.plan = null;
   } else {
-    state.plan = state.rental ? planRide(originNode(), nodesOf(state.dest)) : planWalk(originNode(), nodesOf(state.dest));
+    state.plan = planFrom(originNode());
   }
   mv.drawRoute(state.plan, state.dest?.node);
   $('#legend').hidden = !state.plan;
@@ -167,6 +200,9 @@ function renderRouteInfo() {
   const box = $('#routeInfo');
   const go = $('#goBtn');
   const p = state.plan;
+  // 다른 선호(빠른 길↔편한 길)로 찾은 경로 — 버튼에 시간 표시, 같은 길인지 비교
+  const other = p && !state.nav ? planFrom(originNode(), state.pref === 'fast' ? 'easy' : 'fast') : null;
+  renderPref(other);
   if (!state.dest) {
     box.className = 'route-info muted';
     box.textContent = state.rental
@@ -188,14 +224,17 @@ function renderRouteInfo() {
   }).join('');
 
   let hint = '';
+  if (other && sameRoute(p, other)) {
+    hint += `<div class="hint">이 구간은 ${state.pref === 'fast' ? '편한 길' : '빠른 길'}도 같은 길이에요.</div>`;
+  }
   if (p.kind === 'ride') {
-    hint = `<div class="hint"><b>${p.returnStation.name}</b>에 반납 후 도보로 이동합니다.</div>`;
+    hint += `<div class="hint"><b>${p.returnStation.name}</b>에 반납 후 도보로 이동합니다.</div>`;
     const bikeLeg = p.legs.find((l) => l.mode === 'bike');
     if (bikeLeg && bikeLeg.time > remainingSec()) hint += '<div class="hint warn">남은 이용시간 안에 반납하기 어려워요.</div>';
   } else {
-    const alt = planWalkToBike(originNode(), nodesOf(state.dest));
+    const alt = planWalkToBike(originNode(), nodesOf(state.dest), state.pref);
     if (alt && alt.time < p.time - 30) {
-      hint = `<div class="hint">${alt.rentStation.name}에서 자전거를 빌리면 약 <b>${fmtTime(alt.time)}</b> (도보보다 ${fmtTime(p.time - alt.time)} 빠름)
+      hint += `<div class="hint">${alt.rentStation.name}에서 자전거를 빌리면 약 <b>${fmtTime(alt.time)}</b> (도보보다 ${fmtTime(p.time - alt.time)} 빠름)
         <br><button class="btn small" data-to-station="${alt.rentStation.id}" style="margin-top:6px">대여소로 길찾기</button></div>`;
     }
   }
@@ -233,6 +272,7 @@ function beginLeg(i) {
   const l = state.plan.legs[i];
   const points = routePoints(l);
   state.nav = { legIndex: i, travelled: 0, points, length: totalLength(points), canReturn: false, offFixes: 0 };
+  mv.setProgress(i, 0);
 }
 
 function startNav() {
@@ -285,6 +325,7 @@ function stepNavDemo(dt) {
   const l = state.plan.legs[nav.legIndex];
   nav.travelled += (l.time ? nav.length / l.time : SPEED[l.mode]) * dt * TIME_SCALE; // 경사를 반영한 이 구간 평균 속도
   const p = pointAlong(nav.points, nav.travelled);
+  mv.setProgress(nav.legIndex, Math.min(nav.travelled, nav.length));
   state.me.x = p.x;
   state.me.y = p.y;
   if (l.mode === 'bike') moveMyBike(state.rental.bikeId, p.x, p.y);
@@ -319,7 +360,7 @@ function trackGps() {
   if (d > Math.max(OFF_ROUTE_M, (state.gpsAccuracy ?? 0) * 1.5)) {
     mv.follow(state.me);
     if (++nav.offFixes < OFF_ROUTE_FIXES) return;
-    state.plan = state.rental ? planRide(meNode(), nodesOf(state.dest)) : planWalk(meNode(), nodesOf(state.dest));
+    state.plan = planFrom(meNode());
     if (!state.plan?.legs.length) return stopNav(true);
     mv.drawRoute(state.plan, state.dest.node);
     beginLeg(0);
@@ -335,6 +376,7 @@ function trackGps() {
   // 오차로 조금 뒤로 튄 값은 무시해 남은 거리가 늘었다 줄었다 하지 않게
   if (along < nav.travelled && nav.travelled - along < 15) return;
   nav.travelled = along;
+  mv.setProgress(nav.legIndex, along);
   const left = nav.length - along;
   if (l.mode === 'bike') nav.canReturn = left < 30;
   else if (left < 20) advanceLeg();
@@ -771,6 +813,7 @@ $('#shuttleList').addEventListener('click', (e) => {
 
 // ---------------- 탭 ----------------
 if (DEBUG) $('.tab[data-tab="sim"]').hidden = false;
+$('.tab[data-tab="bus"]').hidden = !CITY_BUS;
 document.querySelectorAll('.tab').forEach((t) =>
   t.addEventListener('click', () => {
     state.tab = t.dataset.tab;

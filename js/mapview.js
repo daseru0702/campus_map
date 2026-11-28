@@ -5,6 +5,42 @@ import { nodeById, routePoints } from './graph.js';
 import { stations, dockedAt } from './sim.js';
 
 const ll = (p) => toLatLng(p.x, p.y);
+// 진행 방향 화살표 사이 간격 (화면 px) — 확대 수준이 바뀌어도 화면에서 같은 간격
+const ARROW_GAP_PX = 70;
+
+// 경로 한 구간(leg)을 거리로 자를 수 있게 준비: 좌표, 누적 거리, 보행로·계단 구간의 [시작, 끝] 거리
+function prepLeg(l) {
+  const pts = routePoints(l);
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  const marks = [];
+  let at = 0;
+  for (const e of l.edges) {
+    if (l.mode === 'walk' && !e.bike) marks.push({ cls: e.kind === 'steps' ? 'r-steps' : 'r-footway', from: at, to: at + e.length });
+    at += e.length;
+  }
+  return { mode: l.mode, pts, cum, length: cum.at(-1), marks };
+}
+// 거리 d 지점의 좌표와 그 구간의 방향(라디안, 화면 기준: x 동쪽, y 남쪽)
+function pointAt(leg, d) {
+  const { pts, cum } = leg;
+  let i = 1;
+  while (i < pts.length - 1 && cum[i] < d) i++;
+  const a = pts[i - 1], b = pts[i] ?? a;
+  const seg = cum[i] - cum[i - 1];
+  const r = seg ? Math.max(0, Math.min(1, (d - cum[i - 1]) / seg)) : 0;
+  return { x: a.x + (b.x - a.x) * r, y: a.y + (b.y - a.y) * r, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+// [from, to] 거리 구간의 좌표 목록
+function slice(leg, from, to = leg.length) {
+  if (to - from < 0.01) return [];
+  const out = [pointAt(leg, from)];
+  leg.pts.forEach((p, i) => {
+    if (leg.cum[i] > from && leg.cum[i] < to) out.push(p);
+  });
+  out.push(pointAt(leg, to));
+  return out.map(ll);
+}
 // 안내 중 지도를 직접 움직이면 이 시간 동안은 내 위치로 되돌아가지 않는다
 const FREE_LOOK_MS = 3000;
 
@@ -65,6 +101,44 @@ export function createMap(el, handlers) {
   el.addEventListener('touchmove', (e) => e.touches.length > 1 && touched(), { passive: true });
 
   const routeLayer = L.layerGroup().addTo(map);
+  // 진행 방향 화살표 (경로선 위의 작은 꺾쇠)
+  const arrowLayer = L.layerGroup().addTo(map);
+  let route = null; // { legs: [prepLeg + 그린 선], legIndex, travelled }
+  let arrows = [];  // [{ legIndex, d, marker }]
+  function drawArrows() {
+    arrowLayer.clearLayers();
+    arrows = [];
+    if (!route) return;
+    // 화면 70px 가 몇 m 인지 (지도는 북쪽이 위, 내부 좌표는 미터)
+    const o = map.latLngToLayerPoint(ll({ x: 0, y: 0 }));
+    const pxPerM = map.latLngToLayerPoint(ll({ x: 100, y: 0 })).distanceTo(o) / 100;
+    const gap = ARROW_GAP_PX / (pxPerM || 1);
+    route.legs.forEach((leg, li) => {
+      for (let d = gap / 2; d < leg.length - gap / 4; d += gap) {
+        const p = pointAt(leg, d);
+        const deg = (p.angle * 180) / Math.PI;
+        const marker = L.marker(ll(p), {
+          icon: L.divIcon({
+            className: 'r-arrow-wrap',
+            html: `<svg class="r-arrow" viewBox="0 0 14 14" style="transform:rotate(${deg.toFixed(1)}deg)"><path d="M4.5 2.5 L10 7 L4.5 11.5"/></svg>`,
+            iconSize: [14, 14],
+          }),
+          interactive: false,
+          keyboard: false,
+        });
+        arrows.push({ legIndex: li, d, marker });
+      }
+    });
+    trimArrows();
+  }
+  function trimArrows() {
+    for (const a of arrows) {
+      const passed = a.legIndex < route.legIndex || (a.legIndex === route.legIndex && a.d < route.travelled + 3);
+      if (passed) arrowLayer.removeLayer(a.marker);
+      else if (!arrowLayer.hasLayer(a.marker)) a.marker.addTo(arrowLayer);
+    }
+  }
+  map.on('zoomend', drawArrows);
   const busLayer = L.layerGroup();
   const shuttleLayer = L.layerGroup();
 
@@ -99,10 +173,12 @@ export function createMap(el, handlers) {
   // 교내 셔틀 정류장과 도는 길 (셔틀 탭을 열었을 때만 표시)
   const shuttleMarkers = {};
 
-  // 내 위치
-  const meAcc = L.circle(ll({ x: 0, y: 0 }), { radius: 0, className: 'me-acc', interactive: false }).addTo(map);
-  const meHalo = L.circleMarker(ll({ x: 0, y: 0 }), { radius: 18, className: 'me-halo', interactive: false }).addTo(map);
-  const meDot = L.circleMarker(ll({ x: 0, y: 0 }), { radius: 8, className: 'me', interactive: false }).addTo(map);
+  // 내 위치: 경로선·화살표·대여소보다 위에 그리도록 전용 층(pane)에 둔다 (마커 층 600, 툴팁 650)
+  map.createPane('mePane').style.zIndex = 640;
+  const meOpts = { pane: 'mePane', interactive: false };
+  const meAcc = L.circle(ll({ x: 0, y: 0 }), { ...meOpts, radius: 0, className: 'me-acc' }).addTo(map);
+  const meHalo = L.circleMarker(ll({ x: 0, y: 0 }), { ...meOpts, radius: 18, className: 'me-halo' }).addTo(map);
+  const meDot = L.circleMarker(ll({ x: 0, y: 0 }), { ...meOpts, radius: 8, className: 'me' }).addTo(map);
 
   map.on('click', (ev) => handlers.onMapClick(ev.latlng));
 
@@ -139,25 +215,41 @@ export function createMap(el, handlers) {
       el.classList.toggle('locating', on);
     },
 
+    // 경로 그리기. 안내 중에는 setProgress 로 이미 지나간 부분을 지운다
     drawRoute(plan, destNode) {
       routeLayer.clearLayers();
+      arrowLayer.clearLayers();
+      route = null;
       if (!plan) return;
-      for (const l of plan.legs) {
-        const pts = routePoints(l).map(ll);
-        L.polyline(pts, { className: 'r-casing', interactive: false }).addTo(routeLayer);
-        L.polyline(pts, { className: l.mode === 'bike' ? 'r-bike' : 'r-walk', interactive: false }).addTo(routeLayer);
+      const legs = plan.legs.map((l) => {
+        const leg = prepLeg(l);
+        const all = slice(leg, 0);
+        leg.casing = L.polyline(all, { className: `r-casing ${leg.mode}`, interactive: false }).addTo(routeLayer);
+        leg.line = L.polyline(all, { className: leg.mode === 'bike' ? 'r-bike' : 'r-walk', interactive: false }).addTo(routeLayer);
         // 보행로·계단 구간은 경로에 포함됐을 때만 따로 강조
-        if (l.mode === 'walk') {
-          for (const e of l.edges) {
-            if (e.bike) continue;
-            L.polyline(e.geom.map(([x, y]) => toLatLng(x, y)), {
-              className: e.kind === 'steps' ? 'r-steps' : 'r-footway', interactive: false,
-            }).addTo(routeLayer);
-          }
-        }
-      }
+        for (const m of leg.marks) m.line = L.polyline(slice(leg, m.from, m.to), { className: m.cls, interactive: false }).addTo(routeLayer);
+        return leg;
+      });
       const end = plan.legs.at(-1)?.path.at(-1) ?? destNode;
       if (end) L.circleMarker(ll(nodeById[end]), { radius: 9, className: 'dest-pin', interactive: false }).addTo(routeLayer);
+      route = { legs, legIndex: 0, travelled: 0 };
+      drawArrows();
+    },
+    // 안내 진행: legIndex 구간에서 travelled(m)만큼 왔다 — 그 앞은 지우고, 화살표도 남은 길에만
+    setProgress(legIndex, travelled) {
+      if (!route) return;
+      const moved = legIndex !== route.legIndex || Math.abs(travelled - route.travelled) > 0.5;
+      if (!moved) return;
+      route.legIndex = legIndex;
+      route.travelled = travelled;
+      route.legs.forEach((leg, i) => {
+        const from = i < legIndex ? leg.length : i === legIndex ? Math.min(travelled, leg.length) : 0;
+        const pts = slice(leg, from);
+        leg.casing.setLatLngs(pts);
+        leg.line.setLatLngs(pts);
+        for (const m of leg.marks) m.line.setLatLngs(from >= m.to ? [] : slice(leg, Math.max(from, m.from), m.to));
+      });
+      trimArrows();
     },
     fitRoute(plan) {
       if (!plan?.legs.length) return;
