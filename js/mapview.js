@@ -16,7 +16,13 @@ function prepLeg(l) {
   const marks = [];
   let at = 0;
   for (const e of l.edges) {
-    if (l.mode === 'walk' && !e.bike) marks.push({ cls: e.kind === 'steps' ? 'r-steps' : 'r-footway', from: at, to: at + e.length });
+    if (l.mode === 'walk' && !e.bike) {
+      const cls = e.kind === 'steps' ? 'r-steps' : 'r-footway';
+      const prev = marks.at(-1);
+      // 이어지는 같은 종류 간선은 한 구간으로 (계단 표시가 여러 개 겹치지 않게)
+      if (prev?.cls === cls && Math.abs(prev.to - at) < 0.01) prev.to = at + e.length;
+      else marks.push({ cls, from: at, to: at + e.length });
+    }
     at += e.length;
   }
   return { mode: l.mode, pts, cum, length: cum.at(-1), marks };
@@ -41,6 +47,13 @@ function slice(leg, from, to = leg.length) {
   out.push(pointAt(leg, to));
   return out.map(ll);
 }
+const onSteps = (leg, d, pad = 0) => leg.marks.some((m) => m.cls === 'r-steps' && d > m.from - pad && d < m.to + pad);
+// 계단 구간 가운데에 붙는 표시 (확대 수준과 상관없이 보이게)
+const stairsIcon = L.divIcon({
+  className: 'stairs-wrap',
+  html: '<div class="stairs-badge" title="계단"><svg viewBox="0 0 16 16"><path d="M2 13 H5.5 V9.5 H9 V6 H12.5 V2.5 H14"/></svg></div>',
+  iconSize: [22, 22],
+});
 // 안내 중 지도를 직접 움직이면 이 시간 동안은 내 위치로 되돌아가지 않는다
 const FREE_LOOK_MS = 3000;
 
@@ -115,6 +128,7 @@ export function createMap(el, handlers) {
     const gap = ARROW_GAP_PX / (pxPerM || 1);
     route.legs.forEach((leg, li) => {
       for (let d = gap / 2; d < leg.length - gap / 4; d += gap) {
+        if (onSteps(leg, d, 4)) continue; // 계단 위에는 꺾쇠를 그리지 않음 (계단 무늬가 가려지지 않게)
         const p = pointAt(leg, d);
         const deg = (p.angle * 180) / Math.PI;
         const marker = L.marker(ll(p), {
@@ -226,8 +240,16 @@ export function createMap(el, handlers) {
         const all = slice(leg, 0);
         leg.casing = L.polyline(all, { className: `r-casing ${leg.mode}`, interactive: false }).addTo(routeLayer);
         leg.line = L.polyline(all, { className: leg.mode === 'bike' ? 'r-bike' : 'r-walk', interactive: false }).addTo(routeLayer);
-        // 보행로·계단 구간은 경로에 포함됐을 때만 따로 강조
-        for (const m of leg.marks) m.line = L.polyline(slice(leg, m.from, m.to), { className: m.cls, interactive: false }).addTo(routeLayer);
+        // 보행로·계단 구간은 경로에 포함됐을 때만 따로 강조.
+        // 계단은 흰 바탕 위에 가로 칸(사다리 무늬)을 그리고 가운데에 계단 표시를 붙인다
+        for (const m of leg.marks) {
+          const pts = slice(leg, m.from, m.to);
+          const classes = m.cls === 'r-steps' ? ['r-steps-base', 'r-steps'] : [m.cls];
+          m.lines = classes.map((c) => L.polyline(pts, { className: c, interactive: false }).addTo(routeLayer));
+          if (m.cls === 'r-steps') {
+            m.badge = L.marker(ll(pointAt(leg, (m.from + m.to) / 2)), { icon: stairsIcon, interactive: false, keyboard: false, zIndexOffset: 400 }).addTo(routeLayer);
+          }
+        }
         return leg;
       });
       const end = plan.legs.at(-1)?.path.at(-1) ?? destNode;
@@ -247,7 +269,11 @@ export function createMap(el, handlers) {
         const pts = slice(leg, from);
         leg.casing.setLatLngs(pts);
         leg.line.setLatLngs(pts);
-        for (const m of leg.marks) m.line.setLatLngs(from >= m.to ? [] : slice(leg, Math.max(from, m.from), m.to));
+        for (const m of leg.marks) {
+          const pts = from >= m.to ? [] : slice(leg, Math.max(from, m.from), m.to);
+          for (const line of m.lines) line.setLatLngs(pts);
+          m.badge?.setOpacity(from >= m.to ? 0 : 1);
+        }
       });
       trimArrows();
     },
