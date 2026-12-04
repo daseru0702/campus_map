@@ -15,6 +15,8 @@ export const STOPS = [
   { id: 'art', name: '미술대학 (조형관)', min: 7, lat: 37.208476, lon: 126.976865 },
 ];
 export const LOOP_MIN = 8; // 인문대 앞으로 돌아오기까지
+// 목록 마지막 줄: 한 바퀴 돌아 인문대 앞에 도착 (내리는 곳. 지도에는 1번 정류장과 같은 자리)
+export const LOOP_END = { ...STOPS[0], id: `${STOPS[0].id}-end`, name: `${STOPS[0].name} (한 바퀴 도착)`, min: LOOP_MIN, end: true };
 
 // 인문대 앞 출발 시각
 export const DEPARTURES = ['09:10', '09:20', '10:10', '10:20', '11:10', '11:20', '12:10', '13:20', '14:20', '15:20'];

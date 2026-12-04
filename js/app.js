@@ -9,7 +9,7 @@ import { createMap } from './mapview.js';
 import { watchGps, GPS_ERROR_TEXT } from './gps.js';
 import { openScanner } from './qr.js';
 import { fetchStops, fetchArrivals, fmtBus } from './bus.js';
-import { STOPS as SHUTTLE_STOPS, LOOP_MIN, runsOn, timesAt, upcoming } from './shuttle.js';
+import { STOPS as SHUTTLE_STOPS, LOOP_END, LOOP_MIN, runsOn, timesAt, upcoming } from './shuttle.js';
 
 const $ = (s) => document.querySelector(s);
 // 내용이 바뀌었을 때만 다시 그린다 (주기적으로 갱신하는 목록에서 클릭이 끊기지 않도록)
@@ -751,7 +751,9 @@ function refreshBus() {
 
 // ---------------- 교내 셔틀 (시간표, js/shuttle.js) ----------------
 const shuttle = { selected: null, drawn: false };
-const shuttleStopById = (id) => SHUTTLE_STOPS.find((s) => s.id === id);
+// 목록 = 정류장 + 마지막 줄(한 바퀴 돌아 인문대 앞 도착). 지도 표시와 도는 길은 정류장만으로
+const SHUTTLE_ROWS = [...SHUTTLE_STOPS, LOOP_END];
+const shuttleStopById = (id) => SHUTTLE_ROWS.find((s) => s.id === id);
 const roadNodes = [...new Set(edges.filter((e) => e.bike).flatMap((e) => [e.a, e.b]))].map((id) => nodeById[id]);
 const nearestRoadNode = (p) => roadNodes.reduce((b, n) => (dist(n, p) < dist(b, p) ? n : b));
 
@@ -769,8 +771,8 @@ function drawShuttle() {
 
 function selectShuttleStop(id, fromList = true) {
   shuttle.selected = fromList && shuttle.selected === id ? null : id;
-  mv.highlightShuttleStop(shuttle.selected);
   const s = shuttleStopById(id);
+  mv.highlightShuttleStop(shuttle.selected && (s.end ? SHUTTLE_STOPS[0].id : id)); // 도착 줄은 1번 정류장 자리
   if (shuttle.selected && fromList) mv.focus(fromLatLng(s.lat, s.lon), 17.5);
   renderShuttle();
 }
@@ -782,7 +784,18 @@ function renderShuttle() {
   if (!runsOn(now)) info += '<div class="hint warn">오늘은 운행하지 않아요.</div>';
   else if (SHUTTLE_STOPS.every((s) => !upcoming(s, now, 1).length)) info += '<div class="hint warn">오늘 운행이 끝났어요.</div>';
   setHTML($('#shuttleInfo'), info);
-  setHTML($('#shuttleList'), SHUTTLE_STOPS.map((s, i) => {
+  setHTML($('#shuttleList'), SHUTTLE_ROWS.map((s, i) => {
+    if (s.end) {
+      // 한 바퀴 도착: 타는 곳이 아니라 내리는 곳이라 도보 시간·탈 수 있는 셔틀·길찾기는 없음
+      const next = upcoming(s, now, 2);
+      const open = shuttle.selected === s.id;
+      return `<li class="bus-stop${open ? ' open' : ''}" data-shuttle-stop="${s.id}">
+        <div class="bus-stop-head"><span><b>${i + 1}. ${s.name}</b><br>${next.length
+          ? next.map((t, k) => (k ? `<span class="muted small">${t.at}</span>` : `<span class="soon">${t.at}</span> <span class="muted small">${t.inMin ? `${t.inMin}분 후 도착` : '곧 도착'}</span>`)).join(' · ')
+          : '<span class="muted small">남은 운행 없음</span>'}</span>
+          <span class="muted small">내리는 곳</span></div>
+        ${open ? `<div class="arr"><div class="shuttle-times">${timesAt(s).map((t) => `<span class="${runsOn(now) && t.min < nowMin ? 'past' : ''}">${t.at}</span>`).join('')}</div></div>` : ''}</li>`;
+    }
     const w = walkToStop(s);
     const next = upcoming(s, now, 2);
     const nextText = next.length
