@@ -9,11 +9,13 @@ const geomLength = (g) => g.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - g[i -
 const AVOID_PENALTY = 5;
 // 경로 선호: 경로를 고를 때만 쓰는 가중치 (표시 시간은 실제 그대로)
 //  - fast(빠른 길): 걸리는 시간이 가장 짧은 길. 오르막은 1m당 climb 초를 더해, 시간이 거의 같으면 덜 오르는 길
-//  - easy(편한 길): 오르막·계단·좁은 보행로를 크게 피한다. 조금 돌아가더라도 넓은 길로 완만하게
-//    climb: 1m 오를 때마다 더하는 초, steps: 계단 시간 배수, footway: 보행로(차도 아님) 시간 배수
+//  - easy(편한 길): 큰길(차가 다니는 넓은 길)을 우선 쓰고, 보행로·계단·오르막을 크게 피한다.
+//    목적지 건물 앞처럼 보행로밖에 없는 곳만 보행로로 간다.
+//    (캠퍼스 안 차도는 OSM 에서 대부분 service 라 main/road 를 같게 둔다)
+//    climb: 1m 오를 때마다 더하는 초, 나머지: 길 종류(kind)별 시간 배수
 export const PREFS = {
-  fast: { climb: 1, steps: 1, footway: 1 },
-  easy: { climb: 15, steps: 4, footway: 1 },
+  fast: { climb: 1, main: 1, road: 1, footway: 1, steps: 1 },
+  easy: { climb: 15, main: 1, road: 1, footway: 3, steps: 6 },
 };
 const MAX_GRADE = 0.3; // 높이 자료 오차로 튀는 경사를 이 안으로 제한 (계단 제외)
 
@@ -106,7 +108,7 @@ export function shortestPath(from, to, mode, pref = 'fast') {
     }
     for (const { to: v, edge, dir } of adj[u] ?? []) {
       const c = edge.cost[dir];
-      const kindW = edge.kind === 'steps' ? w.steps : edge.kind === 'footway' ? w.footway : 1;
+      const kindW = w[edge.kind] ?? 1;
       const nt = t + c[mode] * (edge.avoid ? AVOID_PENALTY : 1) * kindW + c.climb * w.climb;
       if (nt < (best[v] ?? Infinity)) {
         best[v] = nt;

@@ -18,8 +18,21 @@ ELEVATION = ROOT / 'data' / 'elevation.json'
 OUT = ROOT / 'js' / 'campus.js'
 
 CAMPUS_WAY_ID = 311203886  # amenity=university, 수원대학교
-CAMPUS_BUFFER_M = 60       # 캠퍼스 경계 밖으로 이만큼까지 길을 포함 (정문 앞 도로 등)
-GATE = {'name': '정문', 'lat': 37.2138074, 'lon': 126.9798181}  # OSM node 11453333130
+CAMPUS_BUFFER_M = 300      # 캠퍼스 경계 밖으로 이만큼까지 길을 포함 (정문 앞 도로, 와우로처럼 캠퍼스 밖으로 도는 빠른 길)
+# 정문: 캠퍼스 길이 와우로와 만나는 모퉁이 (팀원 지정 2026-12-05. 예전 위치는 동쪽 효행로 쪽 OSM node 11453333130)
+GATE = {'name': '정문', 'lat': 37.214223, 'lon': 126.978863}
+# 건물이 아닌 출발/도착 지점 (정문 포함). 가장 가까운 길 지점에 붙는다
+PLACES = [
+    GATE,
+    # 와우로34번길 끝 → 수월사 옆 보행로·계단 → 대운동장 서쪽: 이 길로 등하교하는 학생이 있다 (팀원 제보 2026-12-05)
+    {'name': '와우로34번길 샛길 입구', 'lat': 37.2131731, 'lon': 126.9766263},  # OSM node 13520635184
+]
+
+# OSM 건물 이름 바로잡기: way id → 쓸 이름 (None 이면 목적지에서 뺀다)
+#  - 경영공학대학: OSM 에서 이 이름이 붙은 작은 건물(750655340)은 편의점(CU) 자리이고,
+#    실제 경영공학대학(경상대학)은 그 오른쪽 큰 건물(750655341, name:ko '경영공학대학(경상기숙사)')
+#  - 종합강의동: OSM 이름은 ACE교육관이지만 학생 시간표에는 종합강의동으로 나온다 (신입생 기준으로 시간표 이름을 쓴다)
+BUILDING_NAMES = {750655340: None, 750655341: '경영공학대학', 1473546057: '종합강의동'}
 
 # 대여소를 둘 건물 (가장 가까운 자전거 통행 가능 지점에 배치)
 STATION_SPOTS = [
@@ -65,6 +78,8 @@ AVOID_SHARE = 0.5
 PROFILE_STEP_M = 15
 
 WALK_ONLY = {'footway', 'steps', 'path', 'pedestrian', 'corridor', 'elevator'}
+# 큰길: 편한 길이 우선 쓰는 차도 (그 밖의 차도는 주차장·건물 앞 진입로 같은 service 길)
+MAIN_ROADS = {'primary', 'secondary', 'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street'}
 EXCLUDE = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'construction', 'proposed'}
 
 
@@ -133,12 +148,14 @@ def main():
         if t.get('bicycle') in ('no', 'dismount'):
             bike = False
         kind = 'steps' if hw == 'steps' else ('road' if bike else 'footway')
+        if kind == 'road' and hw in MAIN_ROADS:
+            kind = 'main'
         ids = e['nodes']
         for nid, g in zip(ids, e['geometry']):
             pos[nid] = proj(g['lat'], g['lon'])
         for u, v in zip(ids, ids[1:]):
             mid = ((pos[u][0] + pos[v][0]) / 2, (pos[u][1] + pos[v][1]) / 2)
-            if kind != 'road' and any(inside(mid, ring) for ring in excluded):
+            if kind not in ('road', 'main') and any(inside(mid, ring) for ring in excluded):
                 continue
             if near_campus(pos[u]) and near_campus(pos[v]):
                 raw_edges.append((u, v, bike, kind))
@@ -176,14 +193,19 @@ def main():
     buildings = []
     for e in elements:
         t = e.get('tags', {})
-        if e['type'] != 'way' or 'building' not in t or not t.get('name'):
+        if e['type'] != 'way' or 'building' not in t:
+            continue
+        name = BUILDING_NAMES.get(e['id'], t.get('name'))
+        if not name:
             continue
         pts = [proj(g['lat'], g['lon']) for g in e['geometry']]
         c = (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
         if not inside(c):
             continue
-        buildings.append({'name': t['name'], 'x': c[0], 'y': c[1], '_ring': pts})
-    buildings.append({'name': GATE['name'], 'x': proj(GATE['lat'], GATE['lon'])[0], 'y': proj(GATE['lat'], GATE['lon'])[1]})
+        buildings.append({'name': name, 'x': c[0], 'y': c[1], '_ring': pts})
+    for pl in PLACES:
+        x, y = proj(pl['lat'], pl['lon'])
+        buildings.append({'name': pl['name'], 'x': x, 'y': y})
 
     def ring_dist(pt, ring):
         if inside(pt, ring):
